@@ -1,0 +1,14 @@
+{
+  "boosterTypes": ["play"],
+  "sets": [
+    { "code": "BLB", "related": ["BLC"] },
+    { "code": "FDN", "related": ["FDC"] },
+    { "code": "EOE", "related": ["EOC"] },
+    { "code": "TLA", "related": ["TLE"] },
+    { "code": "ECL", "related": ["ECC"] },
+    { "code": "SOS", "related": ["SOC"] },
+    { "code": "HOB", "related": ["HOC"] },
+    { "code": "FRA", "related": ["FRC"] },
+    { "code": "TRK", "related": ["TRC"] }
+  ]
+}

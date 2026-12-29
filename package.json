@@ -1,0 +1,10 @@
+{
+  "name": "sealed-commander",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node scripts/serve.mjs",
+    "data": "node scripts/build-data.mjs",
+    "test": "node --test"
+  }
+}

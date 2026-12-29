@@ -1,0 +1,5 @@
+.cache/
+private/
+node_modules/
+*.csv
+*.txt
