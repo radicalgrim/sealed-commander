@@ -122,6 +122,8 @@ for (const { code, related } of config.sets) {
   sets.push({
     code, name: main.name, released: main.releaseDate,
     icon: `https://svgs.scryfall.io/sets/${(main.keyruneCode ?? code).toLowerCase()}.svg`,
+    // Scryfall codes for everything above, so searches can be limited to these cards.
+    codes: [...sources, ...related].map((c) => c.toLowerCase()),
     cards, boosters, commanders: [...commanders.values()], otherCards: [...otherCards],
   });
   console.log(`${code} ${main.name}: ${cards.length} cards, ${commanders.size} commanders (${[...commanders.values()].filter((c) => c.pullable).length} in boosters)`);

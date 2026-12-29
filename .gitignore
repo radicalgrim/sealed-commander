@@ -3,3 +3,5 @@ private/
 node_modules/
 *.csv
 *.txt
+!edhrec/*.csv
+site/data/edhrec.json

@@ -1,4 +1,4 @@
-# Refreshes card and pack data weekly and publishes the site folder to GitHub Pages.
+# Refreshes card and pack data weekly, adds the exports in edhrec/, and publishes the site folder to GitHub Pages.
 # In the repo: Settings > Pages > Source must be set to "GitHub Actions".
 name: Site
 on:
@@ -27,6 +27,7 @@ jobs:
       # If MTGJSON is down, publish with the data already in the repo.
       - run: npm run data
         continue-on-error: true
+      - run: npm run edhrec
       - run: npm test
       - uses: actions/upload-pages-artifact@v5
         with:

@@ -5,6 +5,7 @@
   "scripts": {
     "start": "node scripts/serve.mjs",
     "data": "node scripts/build-data.mjs",
-    "test": "node --test"
+    "edhrec": "node scripts/build-edhrec.mjs",
+    "test": "node --test \"test/*.test.js\""
   }
 }

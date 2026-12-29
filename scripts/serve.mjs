@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import './build-edhrec.mjs';
 
 const root = fileURLToPath(new URL('../site', import.meta.url));
 const port = Number(process.env.PORT) || 4173;

@@ -107,6 +107,13 @@ export function parseEdhrec(text, sets, fileName = '', fallbackDate = new Date()
   return { set, date, counts };
 }
 
+// The newest import for each set. Later lists win ties.
+export function newestImports(...lists) {
+  const best = {};
+  for (const i of lists.flat()) if (!best[i.set] || i.date >= best[i.set].date) best[i.set] = i;
+  return best;
+}
+
 /* ---------- prize pack odds ---------- */
 
 // Chance that `k` draws without replacement from a sheet include each card.
@@ -148,13 +155,10 @@ export function packChances(booster, cardCount) {
   return chances;
 }
 
-export const DEFAULT_WEIGHTS = { common: 1, uncommon: 2, rare: 5, mythic: 8 };
-
-export function analyzeSet(set, ownedKeys, weights = DEFAULT_WEIGHTS, type = 'play') {
+export function analyzeSet(set, ownedKeys, type = 'play') {
   const booster = set.boosters[type];
   const chances = packChances(booster, set.cards.length);
   const missing = set.cards.map((c) => !ownedKeys.has(cardKey(c.name)));
-  const newByRarity = Object.fromEntries(RARITIES.map((r) => [r, 0]));
   const newByGroup = Object.fromEntries([...RARITIES, 'bonus'].map((r) => [r, 0])); // as `progress`
   const progress = Object.fromEntries([...RARITIES, 'bonus'].map((r) => [r, { owned: 0, total: 0 }]));
 
@@ -164,7 +168,6 @@ export function analyzeSet(set, ownedKeys, weights = DEFAULT_WEIGHTS, type = 'pl
     const p = progress[group];
     p.total += 1;
     if (!missing[i]) { p.owned += 1; return; }
-    newByRarity[c.rarity] += chances[i];
     newByGroup[group] += chances[i];
   });
 
@@ -183,10 +186,8 @@ export function analyzeSet(set, ownedKeys, weights = DEFAULT_WEIGHTS, type = 'pl
   }
 
   return {
-    newCards: RARITIES.reduce((a, r) => a + newByRarity[r], 0),
+    newCards: Object.values(newByGroup).reduce((a, n) => a + n, 0),
     rareChance: noRare > 1 - 1e-9 ? 0 : 1 - noRare,
-    score: RARITIES.reduce((a, r) => a + newByRarity[r] * weights[r], 0),
-    newByRarity,
     newByGroup,
     progress,
     owned: Object.values(progress).reduce((a, p) => a + p.owned, 0),
@@ -204,10 +205,19 @@ export const ageInDays = (released, asOf) =>
 export const popularity = {
   // From the Google Sheet: up to 3.5x at prerelease, fading over about six months.
   recent: (decks, age) => decks * (1 + 2.5 * Math.exp(-age / 60)),
-  // EDHREC counts only the last two years of decks, so older cards stop at 24 months.
-  monthly: (decks, age) => decks / Math.min(24, Math.max(1, age / 30.44)),
   decks: (decks) => decks,
 };
+
+// `colors` is a commander's identity ("" for colorless); `picked` is a list from W U B R G C.
+// "exact" wants those colors and no others; "within" wants anything playable inside them.
+// Mono-color lists every single-color commander among the picked colors.
+export function matchesColors(colors, picked, mode, mono) {
+  if (mono && colors.length !== 1) return false;
+  if (!picked.length) return true;
+  if (!colors) return picked.includes('C') && (mode === 'within' || picked.length === 1);
+  const wanted = picked.filter((c) => c !== 'C');
+  return [...colors].every((c) => wanted.includes(c)) && (mono || mode === 'within' || colors.length === wanted.length);
+}
 
 // One entry per commander across all sets, with its newest imported deck count.
 export function listCommanders(sets, imports, ownedKeys) {
