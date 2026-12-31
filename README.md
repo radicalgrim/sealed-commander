@@ -6,7 +6,7 @@ Picks the best prize pack for a Sealed Commander card pool, opens seeded booster
 
     npm start        # then open http://localhost:4173
 
-There is nothing to install beyond Node. The first visit walks you through setup: import your pool from Moxfield (a CSV, or a plain `1 Card Name` list), then confirm which sets are legal in your game. Change either later in **Game options**. Your pool stays in your browser's local storage and is never uploaded.
+There is nothing to install beyond Node. The home page explains the format; its text is in `site/index.html`. Opening any other page for the first time walks you through setup: import your pool from Moxfield (a CSV, or a plain `1 Card Name` list), then confirm which sets are legal in your game. Change either later in **Game options**. Your pool stays in your browser's local storage and is never uploaded.
 
 Sets found in your pool are legal by default, going by the edition listed for each card. If a file has no editions, a set needs 10% of its cards in the pool. Sets you tick or untick yourself stay that way.
 

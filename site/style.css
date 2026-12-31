@@ -48,6 +48,12 @@ input[type=checkbox] { accent-color: var(--accent); width: 18px; height: 18px; m
 .seg button:focus-visible { outline-offset: -3px; }
 .set-icon { width: 28px; height: 28px; object-fit: contain; filter: var(--icon); }
 
+/* home */
+.prose { display: grid; gap: 14px; max-width: 42rem; }
+.prose h2 { font-size: 1.25rem; margin-top: 18px; }
+.prose ol, .prose ul { display: grid; gap: 8px; margin: 0; padding-left: 1.4rem; }
+.button { display: inline-block; padding: 9px 15px; border-radius: 6px; background: var(--accent); color: var(--on-accent); font-weight: 600; text-decoration: none; }
+
 /* prize packs */
 .pick { display: grid; grid-template-columns: auto 1fr; gap: 6px 24px; align-items: center; padding: 28px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
 .pick .set-icon { width: 76px; height: 76px; }

@@ -11,17 +11,58 @@
 </head>
 <body>
   <header class="top">
-    <a class="brand" href="#packs">Sealed Commander</a>
+    <a class="brand" href="#home">Sealed Commander</a>
     <nav aria-label="Pages">
-      <a href="#packs">Prize packs</a>
+      <a href="#commanders">Popular commanders</a>
+      <a href="#packs">Prize pack analysis</a>
       <a href="#seeded">Seeded booster</a>
-      <a href="#commanders">Commanders</a>
       <a class="options" href="#options">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-2.8 1.17V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-2.9-1.08l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 3.09 14H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 7.1l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 10 3.09V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 2.9 1.18l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 20.91 10H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         Game options</a>
     </nav>
   </header>
   <main id="page" tabindex="-1"><p class="muted">Loading card data…</p></main>
+  <!-- The words on the home page. Edit them here. -->
+  <template id="home">
+    <article class="prose">
+      <h1>Sealed Commander</h1>
+      <p>Sealed Commander is a homemade Magic: The Gathering format that mixes Sealed and Commander. You build a Commander deck from the cards you open at prereleases and win as prizes, instead of everything you own. Your card pool grows with every new set.</p>
+
+      <h2>The rules</h2>
+      <ol>
+        <li><strong>Start with a prerelease.</strong> When you go to a prerelease for a new set, add the cards you receive to your card pool. That set is now legal for you.</li>
+        <li><strong>Build from your pool.</strong> Make a Commander deck, commander included, using only cards in your pool. Basic lands are free. All the normal Commander rules apply.</li>
+        <li><strong>Play, and win prizes.</strong> When you win a game with your deck, you buy yourself a prize and add those cards to your pool.</li>
+        <li><strong>Repeat with the next set.</strong> Your pool carries over, so older cards stay available as new ones arrive.</li>
+      </ol>
+      <p>So far, only cards that can be opened in a play booster count. Collector boosters and Commander precons may be allowed later.</p>
+
+      <h2>Who you can play with</h2>
+      <p>Anyone with a Commander deck. Sealed Commander only limits how you build, so every Sealed Commander deck is also a legal Commander deck. Games are normal four-player Commander, and any number of the players can be taking part in the challenge. Just expect your deck to be less powerful than a heavily upgraded one.</p>
+
+      <h2>Trading, buying and missed sets</h2>
+      <ul>
+        <li><strong>Trading:</strong> you can trade with other people in the same challenge, but only cards from sets you both have in your pools.</li>
+        <li><strong>Missed prereleases:</strong> if you miss one, that set isn’t in your pool. If you’d like to catch up, you can buy some packs of it.</li>
+        <li><strong>Extra packs and singles:</strong> there’s no fixed rule on buying more cards. Everyone does it a little differently, so use your own judgment.</li>
+      </ul>
+
+      <h2>Prizes</h2>
+      <p>Each win earns one of these:</p>
+      <ul>
+        <li><strong>A prize pack:</strong> a play booster from any legal set.</li>
+        <li><strong>A seeded booster:</strong> up to three cards you don’t have yet, drawn at random on this site. There’s one slot each for a common, an uncommon and a rare, with a small chance of something rarer. You then buy those cards yourself. If a card costs more than $5, you can reroll it.</li>
+      </ul>
+      <p>Prize packs are at their best early on, when almost everything is new. As your pool fills up, they turn into duplicates, and a seeded booster becomes the better prize. If you already own every card a slot could give you, that slot comes up empty.</p>
+
+      <h2>What this site does</h2>
+      <ul>
+        <li><strong>Popular commanders</strong> ranks the commanders in your pool, or in every legal set, by EDHREC popularity.</li>
+        <li><strong>Prize pack analysis</strong> works out which legal set’s packs should give you the most new cards.</li>
+        <li><strong>Seeded booster</strong> opens your three-card prize and keeps a list of what to buy.</li>
+      </ul>
+    </article>
+  </template>
   <footer>
     <p id="built"></p>
     <p>Unofficial fan project, not affiliated with or endorsed by Wizards of the Coast, Moxfield or EDHREC. Card and pack data from MTGJSON, images from Scryfall, popularity from EDHREC. Your card pool stays in this browser.</p>

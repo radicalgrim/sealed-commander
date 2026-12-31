@@ -526,9 +526,19 @@ async function importEdhrec(files) {
   render();
 }
 
+/* ---------- home ---------- */
+
+// The words are in index.html. This page is open to visitors who haven't set up a pool.
+function homePage() {
+  return [
+    document.getElementById('home').content.cloneNode(true),
+    needsSetup() && h('p', {}, h('a', { class: 'button', href: '#commanders' }, state.pool ? 'Finish setting up' : 'Import your card pool')),
+  ];
+}
+
 /* ---------- setup ---------- */
 
-// Shown in place of every page until there's a pool and its legal sets are confirmed.
+// Shown in place of every page but home until there's a pool and its legal sets are confirmed.
 let replacing = false; // back on step 1 to swap the file
 const needsSetup = () => !state.pool || !state.confirmed;
 
@@ -558,16 +568,16 @@ function setupPage() {
 
 /* ---------- start ---------- */
 
-const PAGES = { packs: packsPage, seeded: seededPage, commanders: commandersPage, options: optionsPage };
+const PAGES = { home: homePage, packs: packsPage, seeded: seededPage, commanders: commandersPage, options: optionsPage };
 const page = document.getElementById('page');
 
 function render() {
   save();
   const hash = location.hash.slice(1).replace(/^data$/, 'options'); // its old address
-  const name = hash in PAGES ? hash : 'packs';
-  const setup = needsSetup();
-  document.querySelector('nav').hidden = setup;
-  for (const a of document.querySelectorAll('nav a')) {
+  const name = hash in PAGES ? hash : 'home';
+  const setup = needsSetup() && name !== 'home';
+  document.querySelector('nav').hidden = needsSetup();
+  for (const a of document.querySelectorAll('.top a')) {
     if (a.hash === `#${name}`) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   }
   // Redrawing replaces the control in use, so put focus and the text cursor back.
