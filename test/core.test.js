@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { analyzeSet, cardKey, listCommanders, matchesColors, newestImports, packChances, parseEdhrec, parsePool, popularity } from '../site/js/core.js';
+import {
+  SEEDED_SLOTS, analyzeSet, cardKey, listCommanders, matchesColors, newestImports, openSeeded, packChances, parseEdhrec, parsePool, popularity, rollSlot,
+  seededOdds, seededPool,
+} from '../site/js/core.js';
 
 const { sets } = JSON.parse(readFileSync(new URL('../site/data/sets.json', import.meta.url)));
 const near = (a, b, tol) => assert.ok(Math.abs(a - b) <= tol, `${a} vs ${b} (±${tol})`);
@@ -79,4 +82,67 @@ test('newest EDHREC data wins, and local data wins ties', () => {
   const i = (date, from) => ({ set: 'TRK', date, from });
   assert.equal(newestImports([i('2026-12-28', 'shared')], [i('2026-12-01', 'local')]).TRK.from, 'shared');
   assert.equal(newestImports([i('2026-12-28', 'shared')], [i('2026-12-28', 'local')]).TRK.from, 'local');
+});
+
+const bySet = (code) => sets.filter((s) => s.code === code);
+const keysOf = (set, want) => new Set(set.cards.filter(want).map((c) => cardKey(c.name)));
+
+test('seeded booster: slot odds add up, and a fresh collection fills all three slots', () => {
+  for (const { odds } of SEEDED_SLOTS) near(Object.values(odds).reduce((a, p) => a + p, 0), 1, 1e-9);
+  const r = seededOdds(seededPool(sets, new Set()));
+  near(r.newCards, 3, 1e-9);
+  near(r.rareChance, 1, 1e-9);
+});
+
+test('seeded booster: gives three different cards that are not owned', () => {
+  const owned = new Set(sets.flatMap((s) => s.cards.filter((_, i) => i % 2).map((c) => cardKey(c.name))));
+  const pool = seededPool(sets, owned);
+  for (let n = 0; n < 2000; n++) {
+    const keys = openSeeded(pool).map((c) => c.key);
+    assert.equal(new Set(keys).size, 3);
+    assert.ok(keys.every((k) => !owned.has(k)));
+  }
+});
+
+test('seeded booster: used-up rarities fall back or miss', () => {
+  const [set] = bySet('BLB');
+  const [common, , rare] = SEEDED_SLOTS;
+  const roll = (slot, pool, first) => { let n = 0; return rollSlot(slot, pool, new Set(), () => (n++ ? 0.5 : first)); };
+
+  const noCommons = seededPool([set], keysOf(set, (c) => c.rarity === 'common'));
+  assert.equal(roll(common, noCommons, 0.5), null);
+  assert.equal(roll(common, noCommons, 0.96).rarity, 'uncommon');
+  near(seededOdds(noCommons).slots[0].fill, 0.05, 1e-9);
+
+  const noMythics = seededPool([set], keysOf(set, (c) => c.rarity === 'mythic'));
+  assert.equal(roll(rare, noMythics, 0.99).rarity, 'rare');
+
+  const all = seededPool([set], keysOf(set, () => true));
+  assert.deepEqual(openSeeded(all), [null, null, null]);
+  assert.equal(seededOdds(all).newCards, 0);
+});
+
+test('seeded booster: a reroll never returns the card it replaces', () => {
+  const [set] = bySet('HOB');
+  const pool = seededPool([set], keysOf(set, (c) => c.rarity === 'mythic'));
+  pool.rare = pool.rare.slice(0, 2);
+  const [first, second] = pool.rare;
+  for (let n = 0; n < 50; n++) assert.equal(rollSlot(SEEDED_SLOTS[2], pool, new Set([first.key])).key, second.key);
+  assert.equal(rollSlot(SEEDED_SLOTS[2], pool, new Set([first.key, second.key])), null);
+});
+
+test('seeded booster: bonus cards keep their play booster share', () => {
+  for (const set of sets) {
+    const pool = seededPool([set], new Set());
+    const chances = packChances(set.boosters.play, set.cards.length);
+    for (const [rarity, cards] of Object.entries(pool)) {
+      let bonus = 0;
+      let all = 0;
+      set.cards.forEach((c, i) => { if (c.rarity === rarity) { all += chances[i]; if (c.bonus) bonus += chances[i]; } });
+      const N = 4000;
+      let hits = 0;
+      for (let n = 0; n < N; n++) if (rollSlot({ base: rarity, odds: { [rarity]: 1 } }, { [rarity]: cards }).bonus) hits++;
+      near(hits / N, bonus / all, 0.045);
+    }
+  }
 });

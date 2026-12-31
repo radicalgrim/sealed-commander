@@ -1,7 +1,8 @@
 import {
-  RARITIES, analyzeSet, cardKey, isEdhrecCsv, listCommanders, matchesColors, newestImports, parseEdhrec, parsePool,
+  REROLL_OVER, RARITIES, SEEDED_SLOTS, analyzeSet, cardKey, isEdhrecCsv, listCommanders, matchesColors, newestImports, openSeeded, parseEdhrec, parsePool,
+  rollSlot, seededOdds, seededPool,
 } from './core.js';
-import { searchScryfall } from './scryfall.js';
+import { cheapestPrinting, searchScryfall } from './scryfall.js';
 
 const SHARE_URL = 'https://github.com/radicalgrim/sealed-commander/upload/main/edhrec';
 
@@ -12,6 +13,8 @@ const BLANK = {
   pool: null, // { names, file, date }
   imports: {}, // EDHREC counts by set code, until the shared data catches up
   entered: null, // which sets are fully entered in the pool
+  prizes: [], // seeded booster slots: the latest booster, plus every card still to buy
+  seedFrom: '', // set code, or '' for random sets
   sort: 'newCards',
   cmd: { view: 'owned', score: 'recent', find: 'filters', set: '', colors: [], colorMode: 'exact', mono: false, extras: false, search: '', query: '' },
 };
@@ -33,7 +36,9 @@ let known = new Set();
 let notices = [];
 let shared = {}; // EDHREC data published with the site
 const imports = () => newestImports(Object.values(shared), Object.values(state.imports));
-const owned = () => new Set((state.pool?.names ?? []).map(cardKey));
+const toBuy = () => state.prizes.filter((p) => p.key && !p.done);
+// Cards won but not bought yet count as owned, so they can't be won twice.
+const owned = () => new Set([...(state.pool?.names ?? []).map(cardKey), ...toBuy().map((p) => p.key)]);
 const today = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 /* ---------- small helpers ---------- */
@@ -107,6 +112,13 @@ function packsPage() {
       segmented('Rank by', Object.entries(SORTS).map(([k, v]) => [k, v.label]), state.sort, setSort)),
     rows.length > 0 && h('ol', { class: 'ranks' }, rows.map((r, i) => rankRow(r, i, sort)))));
 
+  if (rows.length) {
+    const seeded = seededOdds(seededPool(rows.map((r) => r.set), keys));
+    if (seeded.newCards) {
+      out.push(h('p', { class: 'note num' }, `Or take a seeded booster: ${seeded.newCards.toFixed(1)} new cards on average, and a ${pct(seeded.rareChance)} chance of a new rare or mythic. `, h('a', { href: '#seeded' }, 'Open one')));
+    }
+  }
+
   if (waiting.length) {
     out.push(h('section', { class: 'waiting' }, h('h2', {}, 'Not digitized yet'),
       h('p', { class: 'muted small' }, 'These sets are left out of the ranking, because missing entries would make them look better than they are.'),
@@ -141,6 +153,142 @@ function rankRow(r, i, sort) {
           h('td', { class: 'r' }, pct(p.owned / p.total)), h('td', { class: 'r' }, r.newByGroup[k].toFixed(2)));
       }))),
     enteredBox(r.set, 'All my cards from this set are entered'))));
+}
+
+/* ---------- seeded booster ---------- */
+
+const usd = (n) => n.toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+const cap = (s) => s[0].toUpperCase() + s.slice(1);
+const chance = (p) => (p ? `${Number((p * 100).toFixed(1))}%` : '–');
+const setOf = (code) => sets.find((s) => s.code === code);
+const seededSets = (from) => (from ? [setOf(from)] : sets.filter((s) => state.entered?.[s.code]));
+
+let pricing = false;
+const priceFailed = new Set(); // card keys to leave alone until asked again
+async function fillPrices() {
+  if (pricing) return;
+  pricing = true;
+  const next = () => toBuy().find((p) => !p.checked && !priceFailed.has(p.key));
+  for (let p = next(); p; p = next()) {
+    try {
+      Object.assign(p, await cheapestPrinting(p.name, setOf(p.set).codes), { checked: true });
+    } catch {
+      priceFailed.add(p.key);
+    }
+    save();
+    if (location.hash === '#seeded') render();
+  }
+  pricing = false;
+}
+
+function openBooster() {
+  const opened = Date.now();
+  if (opened - Math.max(0, ...state.prizes.map((p) => p.opened)) < 1000) return; // a double click
+  const cards = openSeeded(seededPool(seededSets(state.seedFrom), owned()));
+  // Older boosters only matter for the cards still to buy.
+  state.prizes = [...toBuy(), ...cards.map((c, slot) => ({ ...c, slot, opened, from: state.seedFrom, declined: [] }))];
+  render();
+}
+
+function reroll(p) {
+  const declined = [...p.declined, p.key];
+  const card = rollSlot(SEEDED_SLOTS[p.slot], seededPool(seededSets(p.from), owned()), new Set(declined));
+  const { slot, opened, from } = p;
+  state.prizes[state.prizes.indexOf(p)] = card ? { ...card, slot, opened, from, declined } : { ...p, stuck: true };
+  render();
+}
+
+const rerollButton = (p, where) => !p.done && p.price > REROLL_OVER && (p.stuck
+  ? h('span', { class: 'muted small' }, 'Nothing else to reroll into')
+  : h('button', { type: 'button', id: `reroll-${where}-${p.opened}-${p.slot}`, 'aria-label': `Reroll ${p.name}`, onclick: () => reroll(p) }, 'Reroll'));
+
+function priceText(p) {
+  if (p.checked) return p.price == null ? 'No price listed' : usd(p.price);
+  return priceFailed.has(p.key) ? 'Price not checked' : 'Checking price…';
+}
+const cardLink = (p) => (p.url ? h('a', { href: p.url, target: '_blank', rel: 'noopener' }, p.name) : p.name);
+
+function pullTile(p) {
+  const { base } = SEEDED_SLOTS[p.slot];
+  if (!p.key) {
+    return h('li', { class: 'pull' }, h('div', { class: 'card-img empty miss' }, 'Miss'),
+      h('p', { class: 'muted small' }, `You already have every ${base} here.`));
+  }
+  return h('li', { class: 'pull' },
+    p.img ? h('img', { class: 'card-img', src: `https://cards.scryfall.io/normal/front/${p.img[0]}/${p.img[1]}/${p.img}.jpg`, alt: '' })
+      : h('div', { class: 'card-img empty' }, p.name),
+    h('strong', {}, cardLink(p)),
+    h('p', { class: 'small' }, `${cap(p.rarity)}, ${setOf(p.set)?.name ?? p.set}`,
+      p.bonus && h('span', { class: 'tag' }, 'Bonus card'),
+      p.rarity !== base && h('span', { class: 'tag own' }, 'Upgrade')),
+    h('div', { class: 'controls num' }, p.done ? h('span', { class: 'muted' }, 'In your pool') : h('span', {}, priceText(p)), rerollButton(p, 'pull')));
+}
+
+function seededPage() {
+  if (!state.pool) return [needPool()];
+  const entered = seededSets('');
+  if (!entered.length) {
+    return [h('section', { class: 'drop' }, h('h1', {}, 'No sets to draw from yet'),
+      h('p', { class: 'muted' }, 'A seeded booster only uses sets marked as entered, so it never gives you a card you already have.'),
+      h('a', { href: '#data' }, 'Go to Your data'))];
+  }
+  if (state.seedFrom && !entered.some((s) => s.code === state.seedFrom)) state.seedFrom = '';
+  const pool = seededPool(seededSets(state.seedFrom), owned());
+  const odds = seededOdds(pool);
+  const buying = toBuy();
+  if (buying.some((p) => !p.checked && !priceFailed.has(p.key))) queueMicrotask(fillPrices);
+  const latest = Math.max(0, ...state.prizes.map((p) => p.opened));
+  const pulls = state.prizes.filter((p) => p.opened === latest);
+  const priced = buying.filter((p) => p.price != null);
+
+  return [
+    h('section', { class: 'stack' },
+      h('h1', {}, 'Seeded booster'),
+      h('p', { class: 'muted' }, 'A prize in place of a pack: up to three cards you don’t have yet, to buy yourself.'),
+      h('div', { class: 'controls' },
+        h('select', { id: 'seed-from', 'aria-label': 'Set to draw from', onchange: (e) => { state.seedFrom = e.target.value; render(); } },
+          h('option', { value: '' }, 'Random sets'),
+          entered.map((s) => h('option', { value: s.code, selected: s.code === state.seedFrom }, s.name))),
+        h('button', { type: 'button', id: 'seed-open', class: 'primary', disabled: !odds.newCards, onclick: openBooster }, 'Open seeded booster')),
+      !odds.newCards && h('p', { class: 'note' }, 'You have every card here. Choose another set.')),
+    pulls.length > 0 && h('section', { class: 'stack' }, h('h2', {}, 'Latest booster'),
+      h('ul', { class: 'pulls' }, pulls.map(pullTile))),
+    h('section', { class: 'stack' }, h('h2', {}, 'To buy'),
+      buying.length
+        ? [
+          h('p', { class: 'muted small' }, `These count as owned everywhere on this site, and leave the list once they’re in a pool you import. Prices are the cheapest printing from the card’s set on TCGplayer when it was pulled. You can reroll any card over ${usd(REROLL_OVER)}.`),
+          h('div', { class: 'table-wrap' }, h('table', { class: 'cmd tight num' },
+            h('thead', {}, h('tr', {}, h('th', {}, 'Card'), h('th', { class: 'opt' }, 'Set'), h('th', { class: 'opt' }, 'Rarity'), h('th', { class: 'r' }, 'Price'), h('th', {}, h('span', { 'aria-hidden': 'true' }, '')))),
+            h('tbody', {}, buying.map((p) => h('tr', {},
+              h('td', { class: 'name' }, cardLink(p)), h('td', { class: 'opt' }, p.set), h('td', { class: 'opt' }, cap(p.rarity)), h('td', { class: 'r' }, priceText(p)),
+              h('td', {}, h('div', { class: 'controls end' }, rerollButton(p, 'buy'), h('button', {
+                type: 'button', 'aria-label': `Remove ${p.name}`,
+                onclick: () => {
+                  if (!confirm(`Remove ${p.name} from your To buy list? It will count as a card you don't have.`)) return;
+                  state.prizes = state.prizes.filter((x) => x !== p);
+                  render();
+                },
+              }, 'Remove')))))))),
+          h('div', { class: 'controls num' },
+            h('span', {}, `${buying.length} card${buying.length === 1 ? '' : 's'}, ${usd(priced.reduce((a, p) => a + p.price, 0))}${priced.length < buying.length ? ' so far' : ''}`),
+            h('button', {
+              type: 'button', id: 'buy-copy',
+              onclick: async (e) => {
+                const button = e.currentTarget;
+                try { await navigator.clipboard.writeText(buying.map((p) => `1 ${p.name}`).join('\n')); button.textContent = 'Copied'; } catch { button.textContent = "Couldn't copy"; }
+              },
+            }, 'Copy list'),
+            buying.some((p) => priceFailed.has(p.key)) && h('button', { type: 'button', id: 'buy-retry', onclick: () => { priceFailed.clear(); render(); } }, 'Check prices again')),
+        ]
+        : h('p', { class: 'muted' }, 'Nothing to buy. Cards you pull are listed here until they’re in your pool.')),
+    h('section', { class: 'stack' }, h('h2', {}, 'Your odds'),
+      h('p', { class: 'muted small' }, `Based on the cards you still need from ${state.seedFrom ? setOf(state.seedFrom).name : `your ${entered.length} entered set${entered.length === 1 ? '' : 's'}`}.`),
+      h('div', { class: 'table-wrap' }, h('table', { class: 'cmd tight num' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Slot'), RARITIES.map((r) => h('th', { class: 'r' }, cap(r))), h('th', { class: 'r' }, 'Miss'))),
+        h('tbody', {}, odds.slots.map((s) => h('tr', {}, h('td', {}, cap(s.base)),
+          RARITIES.map((r) => h('td', { class: 'r' }, chance(s.chances[r]))), h('td', { class: 'r' }, chance(s.fill > 1 - 1e-9 ? 0 : 1 - s.fill)))),
+        h('tr', {}, h('td', { class: 'muted' }, 'Cards you need'), RARITIES.map((r) => h('td', { class: 'r muted' }, String(new Set(pool[r].map((c) => c.key)).size))), h('td', {})))))),
+  ];
 }
 
 /* ---------- commanders ---------- */
@@ -189,6 +337,7 @@ function commandersPage() {
   const noData = sets.filter((s) => !have[s.code]);
   const notEntered = state.pool ? sets.filter((s) => !state.entered[s.code]) : [];
   const names = (x) => new Intl.ListFormat('en').format(x.map((s) => s.name));
+  const buying = new Set(toBuy().map((p) => p.key));
   let rank = 0;
 
   return [
@@ -228,7 +377,7 @@ function commandersPage() {
         h('td', { class: 'r muted' }, c.decks == null ? '–' : String(++rank)),
         h('td', {}, c.img && h('img', { class: 'art', loading: 'lazy', src: art(c.img), alt: '' })),
         h('td', { class: 'name' }, h('a', { href: `https://edhrec.com/commanders/${slug(c.name)}`, target: '_blank', rel: 'noopener' }, c.name),
-          f.view === 'all' && c.owned && h('span', { class: 'tag own' }, 'Owned'),
+          buying.has(c.key) ? h('span', { class: 'tag own' }, 'To buy') : f.view === 'all' && c.owned && h('span', { class: 'tag own' }, 'Owned'),
           !c.pullable && h('span', { class: 'tag' }, 'Not in play boosters')),
         h('td', {}, h('span', { class: 'pips' }, Object.keys(COLOR_NAMES).filter((x) => (c.colors || 'C').includes(x)).map(pip))),
         h('td', {}, c.sets.join(', ')),
@@ -274,10 +423,10 @@ function dataPage() {
             h('td', {}, im ? [day(im.date), h('span', { class: 'tag' }, state.imports[s.code] ? 'This browser only' : 'Shared')] : h('span', { class: 'muted' }, 'None')),
             h('td', {}, state.pool ? h('input', { type: 'checkbox', id: `entered-${s.code}`, 'aria-label': `${s.name} is entered`, checked: state.entered[s.code], onchange: (e) => { state.entered[s.code] = e.target.checked; render(); } }) : '–'));
         })))),
-    (state.pool || Object.keys(state.imports).length > 0) && h('p', {}, h('button', {
+    (state.pool || state.prizes.length > 0 || Object.keys(state.imports).length > 0) && h('p', {}, h('button', {
       type: 'button',
       onclick: () => {
-        if (!confirm('Remove your pool, imported EDHREC data and settings from this browser?')) return;
+        if (!confirm('Remove your pool, To buy list, imported EDHREC data and settings from this browser?')) return;
         Object.assign(state, structuredClone(BLANK));
         notices = [{ text: 'Your data was removed from this browser.' }];
         render();
@@ -307,6 +456,10 @@ async function importFiles(files) {
           state.entered = Object.fromEntries(sets.map((s) => { const a = analyzeSet(s, keys); return [s.code, a.owned / a.total >= 0.1]; }));
         }
         notices.push({ text: `Card pool: ${names.length} different cards.` });
+        const inPool = new Set(names.map(cardKey));
+        const bought = toBuy().filter((p) => inPool.has(p.key));
+        for (const p of bought) p.done = true;
+        if (bought.length) notices.push({ text: `Now in your pool, so off your To buy list: ${bought.map((p) => p.name).join(', ')}.` });
         const off = sets.filter((s) => !state.entered[s.code]);
         if (first && off.length) notices.push({ text: `Marked as not digitized yet: ${off.map((s) => s.name).join(', ')}. Tick them below when they're done.` });
       }
@@ -320,7 +473,7 @@ async function importFiles(files) {
 
 /* ---------- start ---------- */
 
-const PAGES = { packs: packsPage, commanders: commandersPage, data: dataPage };
+const PAGES = { packs: packsPage, seeded: seededPage, commanders: commandersPage, data: dataPage };
 const page = document.getElementById('page');
 
 function render() {

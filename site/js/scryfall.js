@@ -1,4 +1,4 @@
-// Runs a Scryfall search over the format's sets and returns the matching commanders' card keys.
+// Scryfall lookups: commander searches and card prices.
 import { cardKey } from './core.js';
 
 const PAUSE = 550; // Scryfall allows about two searches a second.
@@ -22,6 +22,7 @@ async function get(url) {
   return body;
 }
 
+// Searches the format's sets and returns the matching commanders' card keys.
 export async function searchScryfall(query, codes) {
   if (cache.has(query)) return cache.get(query);
   const scope = `is:commander (${codes.map((c) => `e:${c}`).join(' or ')})`;
@@ -37,4 +38,16 @@ export async function searchScryfall(query, codes) {
   const result = { keys, warnings: [...warnings] };
   cache.set(query, result);
   return result;
+}
+
+// The cheapest printing of a card within one set's Scryfall codes, at TCGplayer's market price.
+export async function cheapestPrinting(name, codes) {
+  const quote = name.includes('"') ? "'" : '"';
+  const query = `!${quote}${name}${quote} game:paper (${codes.map((c) => `e:${c}`).join(' or ')})`;
+  const { data } = await get(`https://api.scryfall.com/cards/search?unique=prints&q=${encodeURIComponent(query)}`);
+  const priceOf = (c) => Math.min(...[c.prices.usd, c.prices.usd_foil, c.prices.usd_etched].filter(Boolean).map(Number));
+  const best = data.reduce((a, c) => (!a || priceOf(c) < priceOf(a) ? c : a), null);
+  if (!best) return { price: null, img: null, url: null };
+  const price = priceOf(best);
+  return { price: Number.isFinite(price) ? price : null, img: best.id, url: best.scryfall_uri };
 }

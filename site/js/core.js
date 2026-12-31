@@ -195,6 +195,72 @@ export function analyzeSet(set, ownedKeys, type = 'play') {
   };
 }
 
+/* ---------- seeded booster ---------- */
+
+export const SEEDED_SLOTS = [
+  { base: 'common', odds: { common: 0.95, uncommon: 0.04, rare: 0.009, mythic: 0.001 } },
+  { base: 'uncommon', odds: { uncommon: 0.9, rare: 0.09, mythic: 0.01 } },
+  { base: 'rare', odds: { rare: 0.85, mythic: 0.15 } },
+];
+export const REROLL_OVER = 5; // dollars
+
+// Every card still needed from these sets, by rarity. Cards are weighted by their chance of being
+// in a play booster, so bonus cards turn up about as often as they do in real packs.
+export function seededPool(sets, ownedKeys) {
+  const pool = Object.fromEntries(RARITIES.map((r) => [r, []]));
+  for (const s of sets) {
+    const chances = packChances(s.boosters.play, s.cards.length);
+    s.cards.forEach((c, i) => {
+      const key = cardKey(c.name);
+      if (!chances[i] || ownedKeys.has(key)) return;
+      pool[c.rarity].push({ key, name: c.name, rarity: c.rarity, bonus: c.bonus, set: s.code, weight: chances[i] });
+    });
+  }
+  return pool;
+}
+
+function pickWeighted(items, weightOf, rand) {
+  let x = rand() * items.reduce((a, i) => a + weightOf(i), 0);
+  return items.find((i) => (x -= weightOf(i)) < 0) ?? items.at(-1);
+}
+
+// A slot whose rolled rarity is used up falls back to its usual rarity. If that's used up too, it's
+// a miss (null).
+export function rollSlot(slot, pool, exclude = new Set(), rand = Math.random) {
+  const [rolled] = pickWeighted(Object.entries(slot.odds), (o) => o[1], rand);
+  for (const rarity of [rolled, slot.base]) {
+    const cards = pool[rarity].filter((c) => !exclude.has(c.key));
+    if (cards.length) return pickWeighted(cards, (c) => c.weight, rand);
+  }
+  return null;
+}
+
+export function openSeeded(pool, rand = Math.random) {
+  const taken = new Set();
+  return SEEDED_SLOTS.map((slot) => {
+    const card = rollSlot(slot, pool, taken, rand);
+    if (card) taken.add(card.key);
+    return card;
+  });
+}
+
+// What each slot can give from this pool, counting fallbacks and misses.
+export function seededOdds(pool) {
+  const slots = SEEDED_SLOTS.map(({ base, odds }) => {
+    const chances = Object.fromEntries(RARITIES.map((r) => [r, 0]));
+    for (const [rolled, p] of Object.entries(odds)) {
+      const got = [rolled, base].find((r) => pool[r].length);
+      if (got) chances[got] += p;
+    }
+    return { base, chances, fill: RARITIES.reduce((a, r) => a + chances[r], 0) };
+  });
+  return {
+    slots,
+    newCards: slots.reduce((a, s) => a + s.fill, 0),
+    rareChance: 1 - slots.reduce((a, s) => a * (1 - s.chances.rare - s.chances.mythic), 1),
+  };
+}
+
 /* ---------- commander ranking ---------- */
 
 // The Google Sheet dates each set from prerelease day, a week before release.

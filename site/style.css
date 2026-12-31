@@ -24,7 +24,7 @@ main:focus { outline: none; }
 
 .top { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 28px; padding-block: 16px; }
 .brand { font-weight: 700; color: var(--ink); text-decoration: none; }
-nav { display: flex; gap: 4px; }
+nav { display: flex; flex-wrap: wrap; gap: 4px; }
 nav a { padding: 8px 12px; border-radius: 6px; color: var(--muted); text-decoration: none; }
 nav a[aria-current] { color: var(--ink); background: var(--track); font-weight: 600; }
 main { display: grid; gap: 28px; padding-block: 16px 48px; min-height: 65vh; align-content: start; }
@@ -73,6 +73,15 @@ th, td { padding: 7px 14px 7px 0; border-bottom: 1px solid var(--line); }
 .waiting li { display: flex; align-items: center; gap: 10px; border: 1px dashed var(--line); border-radius: 8px; padding: 8px 14px; }
 .waiting .set-icon { width: 20px; height: 20px; }
 
+/* seeded booster */
+.pulls { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 240px)); gap: 24px; }
+.pull { display: grid; gap: 6px; align-content: start; }
+.pull .controls { min-height: 42px; }
+.card-img { width: 100%; aspect-ratio: 5 / 7; border-radius: 4.75% / 3.4%; background: var(--track); }
+.card-img.empty { display: grid; place-items: center; padding: 16px; text-align: center; color: var(--muted); border: 2px dashed var(--line); }
+.end { justify-content: flex-end; flex-wrap: nowrap; }
+button:disabled { opacity: .5; cursor: default; }
+
 /* commanders */
 .table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
 .cmd td, .cmd th { padding: 8px 12px; white-space: nowrap; }
@@ -104,5 +113,9 @@ ol { margin: 0; padding-left: 1.3rem; }
   .ranks summary { grid-template-columns: 1.2rem 24px 1fr auto; gap: 10px; padding: 12px 14px; }
   .ranks summary .bar { grid-column: 1 / -1; order: 5; }
   .detail { padding-left: 14px; }
-  .data .opt { display: none; }
+  .data .opt, .tight .opt { display: none; }
+  .tight td, .tight th { padding: 8px 6px; font-size: .8125rem; }
+  .tight .name { min-width: 0; }
+  .tight .controls { flex-wrap: wrap; }
+  .card-img.miss { aspect-ratio: auto; }
 }

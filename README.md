@@ -1,6 +1,6 @@
 # Sealed Commander
 
-Picks the best prize pack for a Sealed Commander card pool, and ranks commanders by EDHREC popularity.
+Picks the best prize pack for a Sealed Commander card pool, opens seeded boosters as an alternative prize, and ranks commanders by EDHREC popularity.
 
 ## Use it
 
@@ -19,6 +19,18 @@ Add a line to `sets.config.json`, then run `npm run data`. `related` lists compa
 ## How the numbers work
 
 - **New cards per pack:** the chance of each play booster card you don't own appearing in a pack, added up. Odds come from MTGJSON. Cards match by name across all sets, and basic lands are ignored.
+- **Seeded booster:** three slots, each giving a card you don't own from the sets you've marked as entered.
+
+  | Slot | Common | Uncommon | Rare | Mythic |
+  |---|---|---|---|---|
+  | Common | 95% | 4% | 0.9% | 0.1% |
+  | Uncommon | | 90% | 9% | 1% |
+  | Rare | | | 85% | 15% |
+
+  - Within a rarity, cards are weighted by their chance of being in a play booster, so bonus cards aren't over- or under-represented. With random sets, this favors sets you need more from.
+  - If you own every card of the rolled rarity, the slot falls back to its usual rarity. If you own all of those too, it's a miss.
+  - Any card over $5 can be rerolled. The price is TCGplayer's market price, from Scryfall, for the cheapest printing from the card's set or its companion sets.
+  - Pulled cards count as owned and stay on the To buy list until they're in a pool you import.
 - **Recency boost:** `decks × (1 + 2.5 × e^(−days ÷ 60))`, counting days from prerelease (a week before release).
 
 ## Files
