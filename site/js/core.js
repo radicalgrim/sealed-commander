@@ -40,28 +40,64 @@ export function isEdhrecCsv(text) {
   return h.includes('name') && h.includes('decks');
 }
 
-// Accepts a Moxfield collection CSV or a plain "1 Card Name" list. Returns unique card names.
+// Accepts a Moxfield collection CSV or a plain "1 Card Name" list. Returns each different card with
+// the set codes listed for it, and how many cards there are in all.
 export function parsePool(text) {
   const rows = parseCsv(text.slice(0, 2000));
   const header = headerOf(rows);
-  const names = new Map();
-  const add = (n) => { if (n) names.set(cardKey(n), frontName(n)); };
+  const cards = new Map();
+  let count = 0;
+  const add = (name, copies, code) => {
+    if (!name) return;
+    const k = cardKey(name);
+    if (!cards.has(k)) cards.set(k, { name: frontName(name), codes: [] });
+    const { codes } = cards.get(k);
+    code = code?.trim().toUpperCase();
+    if (code && !codes.includes(code)) codes.push(code);
+    count += copies;
+  };
 
   if (header.length > 1 && header.includes('name')) {
     const nameCol = header.indexOf('name');
     const countCol = header.findIndex((h) => h === 'count' || h === 'quantity');
+    const setCol = header.findIndex((h) => h === 'edition' || h === 'set code');
     for (const r of parseCsv(text).slice(1)) {
       if (countCol >= 0 && Number(r[countCol]) === 0) continue;
-      add(r[nameCol]?.trim());
+      add(r[nameCol]?.trim(), Number(r[countCol]) || 1, r[setCol]);
     }
   } else {
     for (const line of text.replace(/^\uFEFF/, '').split(/\r?\n/)) {
       // "1 Name", "1x Name", "1 Name (SET) 123 *F*"
-      const m = line.trim().match(/^(\d+)x?\s+(.+?)(?:\s+\([A-Za-z0-9]{2,6}\)(?:\s+\S+)?(?:\s+\*\w+\*)*)?$/);
-      if (m && Number(m[1]) > 0) add(m[2]);
+      const m = line.trim().match(/^(\d+)x?\s+(.+?)(?:\s+\(([A-Za-z0-9]{2,6})\)(?:\s+\S+)?(?:\s+\*\w+\*)*)?$/);
+      if (m && Number(m[1]) > 0) add(m[2], Number(m[1]), m[3]);
     }
   }
-  return [...names.values()];
+  return { cards: [...cards.values()], count };
+}
+
+export const BASICS = ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest', 'Wastes',
+  ...['Plains', 'Island', 'Swamp', 'Mountain', 'Forest', 'Wastes'].map((n) => `Snow-Covered ${n}`)];
+const basicKeys = new Set(BASICS.map(cardKey));
+
+// Which sets a pool comes from. A set counts if any card is listed under it or one of its companion
+// sets. Basic lands don't count, since people add those from anywhere. Cards with no usable set code
+// are matched by name, and need 10% of a set because reprints put a few cards in many sets.
+export function setsInPool(cards, sets, allSets) {
+  const mainCode = new Map(allSets.flatMap((s) => [s.code, ...s.also].map((c) => [c, s.code])));
+  const found = new Set();
+  const unplaced = new Set();
+  for (const { name, codes } of cards) {
+    const k = cardKey(name);
+    if (basicKeys.has(k)) continue;
+    const mains = codes.map((c) => mainCode.get(c)).filter(Boolean);
+    for (const c of mains) found.add(c);
+    if (!mains.length) unplaced.add(k);
+  }
+  for (const s of sets) {
+    const { owned, total } = analyzeSet(s, unplaced);
+    if (owned / total >= 0.1) found.add(s.code);
+  }
+  return [...found];
 }
 
 // EDHREC's set export has no section markers: commanders come first (decks led), then every card

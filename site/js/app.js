@@ -1,6 +1,6 @@
 import {
-  REROLL_OVER, RARITIES, SEEDED_SLOTS, analyzeSet, cardKey, isEdhrecCsv, listCommanders, matchesColors, newestImports, openSeeded, parseEdhrec, parsePool,
-  rollSlot, seededOdds, seededPool,
+  BASICS, REROLL_OVER, RARITIES, SEEDED_SLOTS, analyzeSet, cardKey, isEdhrecCsv, listCommanders, matchesColors, newestImports, openSeeded, parseEdhrec, parsePool,
+  rollSlot, seededOdds, seededPool, setsInPool,
 } from './core.js';
 import { cheapestPrinting, searchScryfall } from './scryfall.js';
 
@@ -10,18 +10,22 @@ const SHARE_URL = 'https://github.com/radicalgrim/sealed-commander/upload/main/e
 
 const STORE = 'sealed-commander';
 const BLANK = {
-  pool: null, // { names, file, date }
+  pool: null, // { names, count, date }
   imports: {}, // EDHREC counts by set code, until the shared data catches up
-  entered: null, // which sets are fully entered in the pool
+  poolSets: [], // codes of the sets found in the pool, which are legal by default
+  legal: {}, // sets the user switched on or off by hand, by code: these win over poolSets
+  confirmed: false, // whether setup is finished
   prizes: [], // seeded booster slots: the latest booster, plus every card still to buy
   seedFrom: '', // set code, or '' for random sets
   sort: 'newCards',
   cmd: { view: 'owned', score: 'recent', find: 'filters', set: '', colors: [], colorMode: 'exact', mono: false, extras: false, search: '', query: '' },
 };
 const state = structuredClone(BLANK);
+let oldEntered = null; // from before sets were marked as legal
 try {
   const saved = JSON.parse(localStorage.getItem(STORE)) ?? {};
   for (const k of Object.keys(BLANK)) if (k in saved) state[k] = saved[k];
+  if (saved.pool && !('confirmed' in saved)) { state.confirmed = true; oldEntered = saved.entered; }
   state.cmd = { ...BLANK.cmd, ...saved.cmd, search: '' };
   // Rankings that no longer exist.
   if (state.sort === 'score') state.sort = BLANK.sort;
@@ -31,9 +35,13 @@ function save() {
   try { localStorage.setItem(STORE, JSON.stringify(state)); return true; } catch { return false; }
 }
 
-let sets = [];
+let sets = []; // sets with pack data
+let allSets = []; // every set, newest first
 let known = new Set();
-let notices = [];
+let notices = []; // { where: 'pool' or 'edhrec', text, bad }
+const isLegal = (s) => state.legal[s.code] ?? state.poolSets.includes(s.code);
+const legalSets = () => sets.filter(isLegal);
+const legalWithoutPacks = () => allSets.filter((s) => isLegal(s) && !setOf(s.code));
 let shared = {}; // EDHREC data published with the site
 const imports = () => newestImports(Object.values(shared), Object.values(state.imports));
 const toBuy = () => state.prizes.filter((p) => p.key && !p.done);
@@ -57,6 +65,7 @@ function h(tag, props = {}, ...kids) {
   return el;
 }
 const icon = (s) => h('img', { class: 'set-icon', src: s.icon, alt: '' });
+const nameList = (x) => new Intl.ListFormat('en').format(x.map((s) => s.name));
 const pct = (x) => `${Math.round(x * 100)}%`;
 const day = (iso) => new Date(`${iso}T12:00`).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 const pip = (c) => h('span', { class: `pip ${c}`, title: COLOR_NAMES[c] }, c);
@@ -69,10 +78,10 @@ function segmented(label, options, current, pick) {
 function check(id, text, checked, change) {
   return h('label', { class: 'check' }, h('input', { type: 'checkbox', id, checked, onchange: (e) => change(e.target.checked) }), text);
 }
-const needPool = (title, why) => h('section', { class: 'drop' },
-  h('h1', {}, title),
-  h('p', { class: 'muted' }, `${why} Export your pool from Moxfield, then import the file.`),
-  h('a', { href: '#data' }, 'Go to Your data'));
+const noPacksNote = () => {
+  const missing = legalWithoutPacks();
+  return missing.length > 0 && h('p', { class: 'note' }, `This site has no pack data yet for ${nameList(missing)}, so prize packs, seeded boosters and commanders leave ${missing.length === 1 ? 'it' : 'them'} out.`);
+};
 
 /* ---------- prize packs ---------- */
 
@@ -82,12 +91,10 @@ const SORTS = {
 };
 
 function packsPage() {
-  if (!state.pool) return [needPool('Add your card pool to rank prize packs', 'The ranking depends on which cards you already have.')];
   const keys = owned();
-  const rows = sets.filter((s) => state.entered[s.code])
+  const rows = legalSets()
     .map((s) => ({ set: s, ...analyzeSet(s, keys) }))
     .sort((a, b) => b[state.sort] - a[state.sort]);
-  const waiting = sets.filter((s) => !state.entered[s.code]);
   const sort = SORTS[state.sort];
   const setSort = (v) => { state.sort = v; render(); };
 
@@ -97,20 +104,21 @@ function packsPage() {
     const close = next && next[state.sort] > best[state.sort] * 0.97;
     out.push(h('section', { class: 'pick' }, icon(best.set),
       h('div', {},
-        h('p', { class: 'muted' }, waiting.length ? `Best prize pack of your ${rows.length} entered sets` : 'Best prize pack'),
+        h('p', { class: 'muted' }, rows.length > 1 ? `Best prize pack of your ${rows.length} legal sets` : 'Best prize pack'),
         h('h1', {}, best.set.name),
         close && h('p', { class: 'muted' }, `Close call: ${next.set.name} is nearly as good.`)),
       h('dl', { class: 'facts num' }, Object.keys(SORTS).map((k) =>
         h('div', {}, h('dt', {}, SORTS[k].fact), h('dd', {}, SORTS[k].show(best[k])))))));
   } else {
     out.push(h('section', { class: 'drop' }, h('h1', {}, 'No sets to rank yet'),
-      h('p', { class: 'muted' }, 'Mark a set as entered below once all of its cards are in your pool.')));
+      h('p', { class: 'muted' }, 'Prize packs come from the sets that are legal in your game.'),
+      h('a', { href: '#options' }, 'Choose legal sets')));
   }
 
-  out.push(h('div', { class: 'stack' },
+  if (rows.length) out.push(h('div', { class: 'stack' },
     h('div', { class: 'controls' }, h('span', { class: 'muted' }, 'Rank by'),
       segmented('Rank by', Object.entries(SORTS).map(([k, v]) => [k, v.label]), state.sort, setSort)),
-    rows.length > 0 && h('ol', { class: 'ranks' }, rows.map((r, i) => rankRow(r, i, sort)))));
+    h('ol', { class: 'ranks' }, rows.map((r, i) => rankRow(r, i, sort)))));
 
   if (rows.length) {
     const seeded = seededOdds(seededPool(rows.map((r) => r.set), keys));
@@ -119,16 +127,8 @@ function packsPage() {
     }
   }
 
-  if (waiting.length) {
-    out.push(h('section', { class: 'waiting' }, h('h2', {}, 'Not digitized yet'),
-      h('p', { class: 'muted small' }, 'These sets are left out of the ranking, because missing entries would make them look better than they are.'),
-      h('ul', {}, waiting.map((s) => h('li', {}, icon(s), enteredBox(s, s.name))))));
-  }
+  out.push(noPacksNote());
   return out;
-}
-
-function enteredBox(s, text) {
-  return check(`entered-${s.code}`, text, state.entered[s.code], (on) => { state.entered[s.code] = on; render(); });
 }
 
 const openRows = new Set();
@@ -151,8 +151,7 @@ function rankRow(r, i, sort) {
         return h('tr', {}, h('td', {}, k === 'bonus' ? 'Bonus cards' : k[0].toUpperCase() + k.slice(1)),
           h('td', { class: 'r' }, `${p.owned} / ${p.total}`), h('td', { class: 'r' }, String(p.total - p.owned)),
           h('td', { class: 'r' }, pct(p.owned / p.total)), h('td', { class: 'r' }, r.newByGroup[k].toFixed(2)));
-      }))),
-    enteredBox(r.set, 'All my cards from this set are entered'))));
+      }))))));
 }
 
 /* ---------- seeded booster ---------- */
@@ -161,7 +160,7 @@ const usd = (n) => n.toLocaleString('en-US', { style: 'currency', currency: 'USD
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
 const chance = (p) => (p ? `${Number((p * 100).toFixed(1))}%` : '–');
 const setOf = (code) => sets.find((s) => s.code === code);
-const seededSets = (from) => (from ? [setOf(from)] : sets.filter((s) => state.entered?.[s.code]));
+const seededSets = (from) => (from ? [setOf(from)] : legalSets());
 
 let pricing = false;
 const priceFailed = new Set(); // card keys to leave alone until asked again
@@ -225,14 +224,13 @@ function pullTile(p) {
 }
 
 function seededPage() {
-  if (!state.pool) return [needPool('Add your card pool to open a seeded booster', 'It only gives you cards you don’t have yet.')];
-  const entered = seededSets('');
-  if (!entered.length) {
+  const legal = legalSets();
+  if (!legal.length) {
     return [h('section', { class: 'drop' }, h('h1', {}, 'No sets to draw from yet'),
-      h('p', { class: 'muted' }, 'A seeded booster only uses sets marked as entered, so it never gives you a card you already have.'),
-      h('a', { href: '#data' }, 'Go to Your data'))];
+      h('p', { class: 'muted' }, 'A seeded booster only uses the sets that are legal in your game.'),
+      h('a', { href: '#options' }, 'Choose legal sets')), noPacksNote()];
   }
-  if (state.seedFrom && !entered.some((s) => s.code === state.seedFrom)) state.seedFrom = '';
+  if (state.seedFrom && !legal.some((s) => s.code === state.seedFrom)) state.seedFrom = '';
   const pool = seededPool(seededSets(state.seedFrom), owned());
   const odds = seededOdds(pool);
   const buying = toBuy();
@@ -248,7 +246,7 @@ function seededPage() {
       h('div', { class: 'controls' },
         h('select', { id: 'seed-from', 'aria-label': 'Set to draw from', onchange: (e) => { state.seedFrom = e.target.value; render(); } },
           h('option', { value: '' }, 'Random sets'),
-          entered.map((s) => h('option', { value: s.code, selected: s.code === state.seedFrom }, s.name))),
+          legal.map((s) => h('option', { value: s.code, selected: s.code === state.seedFrom }, s.name))),
         h('button', { type: 'button', id: 'seed-open', class: 'primary', disabled: !odds.newCards, onclick: openBooster }, 'Open seeded booster')),
       !odds.newCards && h('p', { class: 'note' }, 'You have every card here. Choose another set.')),
     pulls.length > 0 && h('section', { class: 'stack' }, h('h2', {}, 'Latest booster'),
@@ -282,7 +280,7 @@ function seededPage() {
         ]
         : h('p', { class: 'muted' }, 'Nothing to buy. Cards you pull are listed here until they’re in your pool.')),
     h('section', { class: 'stack' }, h('h2', {}, 'Your odds'),
-      h('p', { class: 'muted small' }, `Based on the cards you still need from ${state.seedFrom ? setOf(state.seedFrom).name : `your ${entered.length} entered set${entered.length === 1 ? '' : 's'}`}.`),
+      h('p', { class: 'muted small' }, `Based on the cards you still need from ${state.seedFrom ? setOf(state.seedFrom).name : `your ${legal.length} legal set${legal.length === 1 ? '' : 's'}`}.`),
       h('div', { class: 'table-wrap' }, h('table', { class: 'cmd tight num' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Slot'), RARITIES.map((r) => h('th', { class: 'r' }, cap(r))), h('th', { class: 'r' }, 'Miss'))),
         h('tbody', {}, odds.slots.map((s) => h('tr', {}, h('td', {}, cap(s.base)),
@@ -320,9 +318,11 @@ async function runLookup(query) {
 
 function commandersPage() {
   const f = state.cmd;
-  if (!state.pool && f.view === 'owned') f.view = 'all';
+  // Any commander in the pool is listed, but "All available" only covers legal sets.
+  const from = f.view === 'owned' ? sets : legalSets();
+  if (!from.some((s) => s.code === f.set)) f.set = '';
   const set = (patch) => { Object.assign(f, patch); render(); };
-  const all = listCommanders(sets, imports(), owned());
+  const all = listCommanders(from, imports(), owned());
   const byQuery = f.find === 'scryfall';
   if (byQuery && f.query !== lookup.query) queueMicrotask(() => runLookup(f.query));
   const list = all.filter((c) => (f.view === 'owned' ? c.owned : c.pullable || f.extras)
@@ -334,9 +334,7 @@ function commandersPage() {
   list.sort((a, b) => (b.scores[f.score] ?? -1) - (a.scores[f.score] ?? -1) || a.name.localeCompare(b.name));
 
   const have = imports();
-  const noData = sets.filter((s) => !have[s.code]);
-  const notEntered = state.pool ? sets.filter((s) => !state.entered[s.code]) : [];
-  const names = (x) => new Intl.ListFormat('en').format(x.map((s) => s.name));
+  const noData = legalSets().filter((s) => !have[s.code]);
   const buying = new Set(toBuy().map((p) => p.key));
   let rank = 0;
 
@@ -344,7 +342,7 @@ function commandersPage() {
     h('h1', {}, 'Commanders by popularity'),
     h('div', { class: 'stack' },
       h('div', { class: 'controls' },
-        state.pool && segmented('Which commanders', [['owned', 'Ones I own'], ['all', 'All available']], f.view, (view) => set({ view })),
+        segmented('Which commanders', [['owned', 'Ones I own'], ['all', 'All available']], f.view, (view) => set({ view })),
         segmented('Score', Object.entries(SCORES).map(([k, v]) => [k, v[0]]), f.score, (score) => set({ score }))),
       h('p', { class: 'muted small' }, SCORES[f.score][1]),
       h('div', { class: 'controls' },
@@ -358,7 +356,7 @@ function commandersPage() {
       !byQuery && h('div', { class: 'controls' },
         h('input', { type: 'search', id: 'cmd-search', placeholder: 'Find a commander', 'aria-label': 'Find a commander', value: f.search, oninput: (e) => set({ search: e.target.value }) }),
         h('select', { id: 'cmd-set', 'aria-label': 'Set', onchange: (e) => set({ set: e.target.value }) },
-          h('option', { value: '' }, 'All sets'), sets.map((s) => h('option', { value: s.code, selected: s.code === f.set }, s.name))),
+          h('option', { value: '' }, 'All sets'), from.map((s) => h('option', { value: s.code, selected: s.code === f.set }, s.name))),
         h('div', { class: 'controls', role: 'group', 'aria-label': 'Colors', style: 'gap:8px' },
           Object.keys(COLOR_NAMES).map((c) => h('button', {
             type: 'button', id: `pip-${c}`, class: `pip ${c}`, title: COLOR_NAMES[c], 'aria-label': COLOR_NAMES[c], 'aria-pressed': String(f.colors.includes(c)),
@@ -366,9 +364,7 @@ function commandersPage() {
           }, c))),
         f.colors.length > 0 && !f.mono && segmented('Color match', [['exact', 'Exactly these'], ['within', 'Within these']], f.colorMode, (colorMode) => set({ colorMode })),
         check('cmd-mono', 'Mono-color only', f.mono, (mono) => set({ mono })))),
-    (noData.length > 0 || (f.view === 'owned' && notEntered.length > 0)) && h('div', { class: 'stack small' },
-      noData.length > 0 && h('p', { class: 'note' }, `No EDHREC data yet for ${names(noData)}. `, h('a', { href: '#data' }, 'Add it')),
-      f.view === 'owned' && notEntered.length > 0 && h('p', { class: 'note' }, `Commanders you own from ${names(notEntered)} may be missing until those sets are entered.`)),
+    noData.length > 0 && h('p', { class: 'note small' }, `No EDHREC data yet for ${nameList(noData)}. `, h('a', { href: '#options' }, 'Add it')),
     h('p', { class: 'muted num', id: 'cmd-count', role: 'status' }, `${list.length} commander${list.length === 1 ? '' : 's'}`),
     list.length > 0 && h('div', { class: 'table-wrap' }, h('table', { class: 'cmd num' },
       h('thead', {}, h('tr', {}, h('th', { class: 'r' }, '#'), h('th', {}, h('span', { 'aria-hidden': 'true' }, '')), h('th', {}, 'Commander'), h('th', {}, 'Colors'), h('th', {}, 'Set'),
@@ -387,105 +383,197 @@ function commandersPage() {
   ];
 }
 
-/* ---------- your data ---------- */
+/* ---------- game options ---------- */
 
-function dataPage() {
-  const unknown = (state.pool?.names ?? []).filter((n) => !known.has(cardKey(n)));
-  const have = imports();
-  const unshared = sets.filter((s) => state.imports[s.code]);
-  const zone = h('section', { class: 'drop' },
-    h('h1', {}, 'Import files'),
-    h('p', { class: 'muted' }, 'Drop your Moxfield pool or EDHREC set exports here, several at once if you like. They are saved in this browser only.'),
-    h('label', { class: 'file' }, 'Choose files', h('input', { type: 'file', id: 'files', multiple: true, accept: '.csv,.txt', onchange: (e) => importFiles([...e.target.files]) })));
+function dropZone(id, { text, button, multiple = false, accept, pick }) {
+  const zone = h('div', { class: 'drop' },
+    h('p', { class: 'muted' }, text),
+    h('label', { class: 'file' }, button, h('input', { type: 'file', id, multiple, accept, onchange: (e) => pick([...e.target.files]) })));
   zone.addEventListener('dragover', (e) => { e.preventDefault(); zone.classList.add('over'); });
   zone.addEventListener('dragleave', () => zone.classList.remove('over'));
-  zone.addEventListener('drop', (e) => { e.preventDefault(); importFiles([...e.dataTransfer.files]); });
+  zone.addEventListener('drop', (e) => { e.preventDefault(); zone.classList.remove('over'); pick([...e.dataTransfer.files]); });
+  return zone;
+}
+const noticesFor = (where) => h('div', { class: 'stack', role: 'status' },
+  notices.filter((n) => n.where === where).map((n) => h('p', { class: `note ${n.bad ? 'bad' : ''}` }, n.text)));
 
+function poolSection(heading = h('h2', {}, 'My card pool')) {
+  const { pool } = state;
+  const unknown = (pool?.names ?? []).filter((n) => !known.has(cardKey(n)));
+  const different = pool && `${pool.names.length.toLocaleString()} different card${pool.names.length === 1 ? '' : 's'}`;
+  return h('section', { class: 'stack' }, heading,
+    pool
+      ? h('p', { class: 'num' }, `${pool.count ? `${pool.count.toLocaleString()} card${pool.count === 1 ? '' : 's'} (${different})` : different}, last imported ${day(pool.date)}.`)
+      : h('p', { class: 'muted' }, 'Export your card pool from Moxfield, then import the file here. It stays in this browser and is never uploaded.'),
+    unknown.length > 0 && h('details', {}, h('summary', {}, `${unknown.length} card${unknown.length === 1 ? '' : 's'} not found in the sets this site has data for`),
+      h('p', { class: 'muted' }, unknown.join(' · '))),
+    dropZone('pool-file', {
+      text: 'Drop your Moxfield export here: a CSV, or a plain list with lines like “1 Card Name”.',
+      button: pool ? 'Import a new file' : 'Choose a file',
+      accept: '.csv,.txt',
+      pick: importPool,
+    }),
+    noticesFor('pool'));
+}
+
+const BATCH = 25;
+const PRERELEASE_LEAD = 7 * 86_400_000;
+let setsShown = BATCH;
+function legalSection(heading = h('h2', {}, 'Legal sets')) {
+  const have = imports();
+  const latest = today(new Date(Date.now() + PRERELEASE_LEAD));
+  const list = allSets.filter((s) => s.released <= latest || isLegal(s));
+  const legal = list.filter(isLegal);
+  return h('section', { class: 'stack' }, heading,
+    h('p', { class: 'muted' }, 'The sets you can use in your game of Sealed Commander. Sets in your card pool are ticked for you. Anything you change here stays that way when you import a new pool.'),
+    h('p', { role: 'status' }, legal.length ? `${legal.length} legal: ${nameList(legal)}.` : 'No sets are legal yet. Tick the ones you’re playing with.'),
+    h('table', { class: 'data num' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Set'), h('th', { class: 'opt' }, 'Released'), h('th', {}, 'EDHREC data'), h('th', {}, 'Legal'))),
+      h('tbody', {}, list.slice(0, setsShown).map((s) => {
+        const im = have[s.code];
+        return h('tr', {}, h('td', {}, h('img', { class: 'set-icon', src: s.icon, alt: '', loading: 'lazy' }), s.name), h('td', { class: 'opt muted' }, day(s.released)),
+          h('td', {}, im ? [day(im.date), h('span', { class: 'tag' }, state.imports[s.code] ? 'This browser only' : 'Shared')] : h('span', { class: 'muted' }, 'None')),
+          h('td', {}, h('input', { type: 'checkbox', id: `legal-${s.code}`, 'aria-label': `${s.name} is legal`, checked: isLegal(s), onchange: (e) => { state.legal[s.code] = e.target.checked; render(); } })));
+      }))),
+    h('div', { class: 'controls' },
+      list.length > setsShown && h('button', { type: 'button', id: 'sets-more', onclick: () => { setsShown += BATCH; render(); } }, 'Show more'),
+      h('span', { class: 'muted small num' }, `Showing ${Math.min(setsShown, list.length)} of ${list.length} sets`),
+      Object.keys(state.legal).length > 0 && h('button', { type: 'button', id: 'sets-reset', onclick: () => { state.legal = {}; render(); } }, 'Undo my changes')),
+    noPacksNote());
+}
+
+function edhrecSection() {
+  const unshared = sets.filter((s) => state.imports[s.code]);
+  const github = (text) => h('a', { href: SHARE_URL, target: '_blank', rel: 'noopener' }, text);
+  return h('section', { class: 'stack' }, h('h2', {}, 'EDHREC data'),
+    h('p', { class: 'muted' }, 'Commander rankings use deck counts from EDHREC. Other people may have already added some, but it may be out of date. You can add your own set exports here. They stay in this browser unless you ', github('push them to GitHub'), ', which needs edit access to the project.'),
+    dropZone('edhrec-files', {
+      text: 'Drop EDHREC set exports here, several at once if you like.',
+      button: 'Choose files',
+      multiple: true,
+      accept: '.csv',
+      pick: importEdhrec,
+    }),
+    noticesFor('edhrec'),
+    unshared.length > 0 && h('p', { class: 'note' }, `Only this browser has your EDHREC data for ${nameList(unshared)}. To share it with everyone, `, github('upload the same files to GitHub'), '. The site updates in about a minute.'));
+}
+
+function optionsPage() {
   return [
-    zone,
-    h('div', { class: 'stack', role: 'status' }, notices.map((n) => h('p', { class: `note ${n.bad ? 'bad' : ''}` }, n.text))),
-    unshared.length > 0 && h('section', { class: 'note stack' },
-      h('p', {}, `Only this browser has the newest EDHREC data for ${new Intl.ListFormat('en').format(unshared.map((s) => s.name))}. To give it to everyone, upload the same files to GitHub. The site updates in about a minute.`),
-      h('p', {}, h('a', { href: SHARE_URL, target: '_blank', rel: 'noopener' }, 'Upload to GitHub'), h('span', { class: 'muted' }, ' (needs edit access to the project)'))),
-    h('section', { class: 'stack' }, h('h2', {}, 'Card pool'),
-      state.pool
-        ? h('p', {}, `${state.pool.names.length} different cards, imported ${day(state.pool.date)} from ${state.pool.file}.`)
-        : h('p', { class: 'muted' }, 'No pool imported yet.'),
-      unknown.length > 0 && h('details', {}, h('summary', {}, `${unknown.length} card${unknown.length === 1 ? '' : 's'} not found in your sets`),
-        h('p', { class: 'muted' }, unknown.join(' · ')))),
-    h('section', { class: 'stack' }, h('h2', {}, 'Sets'),
-      h('p', { class: 'muted small' }, 'Tick a set once all of your cards from it are in your pool. EDHREC data is shared with everyone. To refresh it, ', h('a', { href: SHARE_URL, target: '_blank', rel: 'noopener' }, 'upload new EDHREC exports to GitHub'), '.'),
-      h('table', { class: 'data num' },
-        h('thead', {}, h('tr', {}, h('th', {}, 'Set'), h('th', { class: 'opt' }, 'Released'), h('th', {}, 'EDHREC data'), h('th', {}, 'Entered'))),
-        h('tbody', {}, sets.map((s) => {
-          const im = have[s.code];
-          return h('tr', {}, h('td', {}, icon(s), s.name), h('td', { class: 'opt muted' }, day(s.released)),
-            h('td', {}, im ? [day(im.date), h('span', { class: 'tag' }, state.imports[s.code] ? 'This browser only' : 'Shared')] : h('span', { class: 'muted' }, 'None')),
-            h('td', {}, state.pool ? h('input', { type: 'checkbox', id: `entered-${s.code}`, 'aria-label': `${s.name} is entered`, checked: state.entered[s.code], onchange: (e) => { state.entered[s.code] = e.target.checked; render(); } }) : '–'));
-        })))),
-    (state.pool || state.prizes.length > 0 || Object.keys(state.imports).length > 0) && h('p', {}, h('button', {
+    poolSection(),
+    legalSection(),
+    edhrecSection(),
+    h('p', {}, h('button', {
       type: 'button',
       onclick: () => {
-        if (!confirm('Remove your pool, To buy list, imported EDHREC data and settings from this browser?')) return;
+        if (!confirm('Remove your pool, legal sets, To buy list, imported EDHREC data and settings from this browser?')) return;
         Object.assign(state, structuredClone(BLANK));
-        notices = [{ text: 'Your data was removed from this browser.' }];
-        render();
+        notices = [{ where: 'pool', text: 'Your data was removed from this browser.' }];
+        goToStep();
       },
     }, 'Remove my data')),
   ];
 }
 
-async function importFiles(files) {
+const UNSAVED = "This browser wouldn't save your data, so it will be gone when you close the page.";
+
+async function importPool([file, ...extra]) {
+  if (!file) return;
   notices = [];
+  const say = (text, bad = false) => notices.push({ where: 'pool', text, bad });
+  try {
+    if (extra.length) throw new Error('Import one card pool file at a time.');
+    const text = await file.text();
+    if (isEdhrecCsv(text)) throw new Error('This is an EDHREC export, not a card pool. Add it under EDHREC data in Game options.');
+    const { cards, count } = parsePool(text);
+    if (!cards.length) throw new Error('No cards found. Use a Moxfield CSV or a list with lines like "1 Card Name".');
+    state.pool = { names: cards.map((c) => c.name), count, date: today() };
+    state.poolSets = setsInPool(cards, sets, allSets);
+    say(`Imported ${count.toLocaleString()} card${count === 1 ? '' : 's'}.`);
+    const inPool = new Set(state.pool.names.map(cardKey));
+    const bought = toBuy().filter((p) => inPool.has(p.key));
+    for (const p of bought) p.done = true;
+    if (bought.length) say(`Now in your pool, so off your To buy list: ${bought.map((p) => p.name).join(', ')}.`);
+    if (!save()) say(UNSAVED, true);
+    replacing = false;
+    if (state.confirmed) render(); else goToStep();
+  } catch (e) {
+    say(`${file.name} wasn't imported. ${e.message}`, true);
+    render();
+  }
+}
+
+async function importEdhrec(files) {
+  notices = [];
+  const say = (text, bad = false) => notices.push({ where: 'edhrec', text, bad });
   for (const file of files) {
     try {
       const text = await file.text();
-      if (isEdhrecCsv(text)) {
-        const r = parseEdhrec(text, sets, file.name, file.lastModified);
-        const newer = shared[r.set]?.date >= r.date;
-        if (!newer) state.imports[r.set] = r;
-        notices.push(newer ? { text: `${sets.find((s) => s.code === r.set).name}: the shared EDHREC data is already this recent (${day(shared[r.set].date)}), so nothing changed.` } : { text: `${sets.find((s) => s.code === r.set).name}: EDHREC data for ${Object.keys(r.counts).length} commanders, dated ${day(r.date)}.` });
+      if (!isEdhrecCsv(text)) throw new Error('It isn\'t an EDHREC set export, which has "Name" and "Decks" columns.');
+      const r = parseEdhrec(text, sets, file.name, file.lastModified);
+      const { name } = setOf(r.set);
+      if (shared[r.set]?.date >= r.date) {
+        say(`${name}: the shared EDHREC data is already this recent (${day(shared[r.set].date)}), so nothing changed.`);
       } else {
-        const names = parsePool(text);
-        if (!names.length) throw new Error('No cards found. Use a Moxfield CSV or a list with lines like "1 Card Name".');
-        const first = !state.entered;
-        state.pool = { names, file: file.name, date: today() };
-        if (first) {
-          // A set with almost nothing in the pool hasn't been entered yet.
-          const keys = owned();
-          state.entered = Object.fromEntries(sets.map((s) => { const a = analyzeSet(s, keys); return [s.code, a.owned / a.total >= 0.1]; }));
-        }
-        notices.push({ text: `Card pool: ${names.length} different cards.` });
-        const inPool = new Set(names.map(cardKey));
-        const bought = toBuy().filter((p) => inPool.has(p.key));
-        for (const p of bought) p.done = true;
-        if (bought.length) notices.push({ text: `Now in your pool, so off your To buy list: ${bought.map((p) => p.name).join(', ')}.` });
-        const off = sets.filter((s) => !state.entered[s.code]);
-        if (first && off.length) notices.push({ text: `Marked as not digitized yet: ${off.map((s) => s.name).join(', ')}. Tick them below when they're done.` });
+        state.imports[r.set] = r;
+        say(`${name}: EDHREC data for ${Object.keys(r.counts).length} commanders, dated ${day(r.date)}.`);
       }
     } catch (e) {
-      notices.push({ bad: true, text: `${file.name} wasn't imported. ${e.message}` });
+      say(`${file.name} wasn't imported. ${e.message}`, true);
     }
   }
-  if (!save()) notices.push({ bad: true, text: "This browser wouldn't save your data, so it will be gone when you close the page." });
+  if (!save()) say(UNSAVED, true);
   render();
+}
+
+/* ---------- setup ---------- */
+
+// Shown in place of every page until there's a pool and its legal sets are confirmed.
+let replacing = false; // back on step 1 to swap the file
+const needsSetup = () => !state.pool || !state.confirmed;
+
+function goToStep() {
+  render();
+  page.focus({ preventScroll: true });
+  scrollTo(0, 0);
+}
+
+function setupPage() {
+  const heading = (step, text) => h('div', {}, h('p', { class: 'muted' }, `Step ${step} of 2`), h('h1', {}, text));
+  if (!state.pool || replacing) {
+    return [
+      poolSection(heading(1, 'Import your card pool')),
+      replacing && h('p', {}, h('button', { type: 'button', onclick: () => { replacing = false; notices = []; goToStep(); } }, 'Keep the pool I imported')),
+    ];
+  }
+  return [
+    noticesFor('pool'),
+    legalSection(heading(2, 'Confirm your legal sets')),
+    h('div', { class: 'controls' },
+      h('button', { type: 'button', id: 'setup-confirm', class: 'primary', onclick: () => { state.confirmed = true; notices = []; goToStep(); } }, 'Confirm legal sets'),
+      h('button', { type: 'button', id: 'setup-back', onclick: () => { replacing = true; notices = []; goToStep(); } }, 'Import a different file'),
+      h('span', { class: 'muted small' }, 'You can change these later in Game options.')),
+  ];
 }
 
 /* ---------- start ---------- */
 
-const PAGES = { packs: packsPage, seeded: seededPage, commanders: commandersPage, data: dataPage };
+const PAGES = { packs: packsPage, seeded: seededPage, commanders: commandersPage, options: optionsPage };
 const page = document.getElementById('page');
 
 function render() {
   save();
-  const name = location.hash.slice(1) in PAGES ? location.hash.slice(1) : 'packs';
+  const hash = location.hash.slice(1).replace(/^data$/, 'options'); // its old address
+  const name = hash in PAGES ? hash : 'packs';
+  const setup = needsSetup();
+  document.querySelector('nav').hidden = setup;
   for (const a of document.querySelectorAll('nav a')) {
     if (a.hash === `#${name}`) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   }
   // Redrawing replaces the control in use, so put focus and the text cursor back.
   const active = document.activeElement?.id;
   const cursor = active === 'cmd-search' ? document.activeElement.selectionStart : null;
-  page.replaceChildren(...PAGES[name]().filter(Boolean));
+  page.replaceChildren(...(setup ? setupPage() : PAGES[name]()).filter(Boolean));
   if (active && active !== 'page') {
     const el = document.getElementById(active);
     el?.focus({ preventScroll: true });
@@ -502,12 +590,17 @@ try {
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const data = await res.json();
   sets = data.sets;
+  allSets = data.allSets;
   try {
     const r = await fetch('data/edhrec.json');
     if (r.ok) shared = await r.json();
   } catch { /* popularity shows as missing; everything else still works */ }
   for (const code of Object.keys(state.imports)) if (shared[code]?.date >= state.imports[code].date) delete state.imports[code];
-  known = new Set(['Plains', 'Island', 'Swamp', 'Mountain', 'Forest', 'Wastes',
+  if (oldEntered) {
+    state.poolSets = setsInPool(state.pool.names.map((name) => ({ name, codes: [] })), sets, allSets);
+    for (const s of sets) if (oldEntered[s.code] !== isLegal(s)) state.legal[s.code] = Boolean(oldEntered[s.code]);
+  }
+  known = new Set([...BASICS,
     ...sets.flatMap((s) => [...s.cards.map((c) => c.name), ...s.commanders.map((c) => c.name), ...s.otherCards])].map(cardKey));
   document.getElementById('built').textContent = `Card and pack data updated ${day(data.built)}.`;
   render();

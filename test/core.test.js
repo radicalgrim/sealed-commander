@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   SEEDED_SLOTS, analyzeSet, cardKey, listCommanders, matchesColors, newestImports, openSeeded, packChances, parseEdhrec, parsePool, popularity, rollSlot,
-  seededOdds, seededPool,
+  seededOdds, seededPool, setsInPool,
 } from '../site/js/core.js';
 
-const { sets } = JSON.parse(readFileSync(new URL('../site/data/sets.json', import.meta.url)));
+const { sets, allSets } = JSON.parse(readFileSync(new URL('../site/data/sets.json', import.meta.url)));
+const poolNames = (text) => parsePool(text).cards.map((c) => c.name);
 const near = (a, b, tol) => assert.ok(Math.abs(a - b) <= tol, `${a} vs ${b} (±${tol})`);
 
 test('card names match across accents and two-part cards', () => {
@@ -15,13 +16,33 @@ test('card names match across accents and two-part cards', () => {
 });
 
 test('pool: plain list, with and without set details', () => {
-  assert.deepEqual(parsePool('1 Borg Cube\r\n2x Forest\n1 Sear (ECL) 154 *F*\n\nSideboard\n0 Nope'), ['Borg Cube', 'Forest', 'Sear']);
-  assert.deepEqual(parsePool('1 Dr. Leonard "Bones" McCoy\n1 Smaug, the Great Calamity'), ['Dr. Leonard "Bones" McCoy', 'Smaug, the Great Calamity']);
+  assert.deepEqual(poolNames('1 Borg Cube\r\n2x Forest\n1 Sear (ECL) 154 *F*\n\nSideboard\n0 Nope'), ['Borg Cube', 'Forest', 'Sear']);
+  assert.deepEqual(poolNames('1 Dr. Leonard "Bones" McCoy\n1 Smaug, the Great Calamity'), ['Dr. Leonard "Bones" McCoy', 'Smaug, the Great Calamity']);
 });
 
 test('pool: Moxfield collection CSV', () => {
   const csv = '"Count","Tradelist Count","Name","Edition"\n"1","0","Smaug, the Great Calamity","hob"\n"0","0","Unowned","hob"\n"2","0","Sear","ecl"';
-  assert.deepEqual(parsePool(csv), ['Smaug, the Great Calamity', 'Sear']);
+  assert.deepEqual(parsePool(csv), { cards: [{ name: 'Smaug, the Great Calamity', codes: ['HOB'] }, { name: 'Sear', codes: ['ECL'] }], count: 3 });
+});
+
+test('the set list covers every set with pack data, newest first', () => {
+  const codes = allSets.map((s) => s.code);
+  assert.ok(sets.every((s) => codes.includes(s.code)));
+  assert.ok(allSets.length > 200);
+  assert.ok(allSets.every((s, i) => !i || s.released <= allSets[i - 1].released));
+});
+
+test('legal sets come from listed editions, ignoring basics and rolling sets', () => {
+  const found = (text) => setsInPool(parsePool(text).cards, sets, allSets).sort();
+  assert.deepEqual(found('1 Sear (ECL) 154\n1 Some Precon Card (BLC) 1\n1 Old Card (MKM) 2'), ['BLB', 'ECL', 'MKM']);
+  assert.deepEqual(found('9 Forest (DSK) 1\n1 Guest (SPG) 3'), []);
+});
+
+test('legal sets fall back to card names when no editions are listed', () => {
+  const [blb] = sets;
+  const found = (n) => setsInPool(blb.cards.slice(0, n).map((c) => ({ name: c.name, codes: [] })), sets, allSets);
+  assert.deepEqual(found(blb.cards.length), ['BLB']);
+  assert.deepEqual(found(3), []);
 });
 
 test('EDHREC: uses commander counts, not "in the 99" counts', () => {

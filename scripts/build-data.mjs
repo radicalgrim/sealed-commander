@@ -34,9 +34,33 @@ await mkdir(at('.cache'), { recursive: true });
 const config = JSON.parse(await readFile(at('sets.config.json'), 'utf8'));
 // These sets keep one catch-all date while adding cards for years, so they can't date a card.
 const ROLLING_SETS = new Set(['SLD', 'SLP', 'SLC', 'SPG', 'PLST']);
-const releaseDates = new Map((await mtgjson('SetList'))
+const setList = await mtgjson('SetList');
+const releaseDates = new Map(setList
   .filter((s) => !ROLLING_SETS.has(s.code) && !['promo', 'memorabilia', 'token'].includes(s.type))
   .map((s) => [s.code, s.releaseDate]));
+
+// Every paper set, newest first, for choosing legal sets. Companion sets (Commander decks, bonus
+// sheets, promos) are folded into their main set, except the ones sold as boosters of their own.
+function listAllSets() {
+  const NOT_SETS = new Set(['promo', 'memorabilia', 'token', 'masterpiece', 'alchemy', 'vanguard', 'treasure_chest', 'minigame']);
+  const OWN_BOOSTERS = new Set(['J25', 'CLU']);
+  const byCode = new Map(setList.map((s) => [s.code, s]));
+  const mainOf = (s) => {
+    while (!OWN_BOOSTERS.has(s.code) && byCode.has(s.parentCode)) s = byCode.get(s.parentCode);
+    return s;
+  };
+  const also = new Map();
+  for (const s of setList) {
+    const main = mainOf(s);
+    if (main !== s && !['memorabilia', 'token'].includes(s.type)) also.set(main.code, [...(also.get(main.code) ?? []), s.code]);
+  }
+  return setList
+    .filter((s) => mainOf(s) === s && !NOT_SETS.has(s.type) && !s.isOnlineOnly && !ROLLING_SETS.has(s.code))
+    .sort((a, b) => b.releaseDate.localeCompare(a.releaseDate) || a.name.localeCompare(b.name))
+    .map((s) => ({ code: s.code, name: s.name, released: s.releaseDate, icon: iconOf(s), also: also.get(s.code) ?? [] }));
+}
+
+const iconOf = (s) => `https://svgs.scryfall.io/sets/${(s.keyruneCode ?? s.code).toLowerCase()}.svg`;
 
 function commanderEntry(c, setReleased) {
   // Popularity builds from a card's first printing, not from this reprint.
@@ -121,7 +145,7 @@ for (const { code, related } of config.sets) {
 
   sets.push({
     code, name: main.name, released: main.releaseDate,
-    icon: `https://svgs.scryfall.io/sets/${(main.keyruneCode ?? code).toLowerCase()}.svg`,
+    icon: iconOf(main),
     // Scryfall codes for everything above, so searches can be limited to these cards.
     codes: [...sources, ...related].map((c) => c.toLowerCase()),
     cards, boosters, commanders: [...commanders.values()], otherCards: [...otherCards],
@@ -129,6 +153,6 @@ for (const { code, related } of config.sets) {
   console.log(`${code} ${main.name}: ${cards.length} cards, ${commanders.size} commanders (${[...commanders.values()].filter((c) => c.pullable).length} in boosters)`);
 }
 
-const out = JSON.stringify({ built: new Date().toISOString().slice(0, 10), sets });
+const out = JSON.stringify({ built: new Date().toISOString().slice(0, 10), sets, allSets: listAllSets() });
 await writeFile(at('site/data/sets.json'), out);
 console.log(`Wrote site/data/sets.json (${Math.round(out.length / 1024)} KB)`);
