@@ -69,9 +69,9 @@ function segmented(label, options, current, pick) {
 function check(id, text, checked, change) {
   return h('label', { class: 'check' }, h('input', { type: 'checkbox', id, checked, onchange: (e) => change(e.target.checked) }), text);
 }
-const needPool = () => h('section', { class: 'drop' },
-  h('h1', {}, 'Add your card pool to get started'),
-  h('p', { class: 'muted' }, 'Export your pool from Moxfield, then import the file here.'),
+const needPool = (title, why) => h('section', { class: 'drop' },
+  h('h1', {}, title),
+  h('p', { class: 'muted' }, `${why} Export your pool from Moxfield, then import the file.`),
   h('a', { href: '#data' }, 'Go to Your data'));
 
 /* ---------- prize packs ---------- */
@@ -82,7 +82,7 @@ const SORTS = {
 };
 
 function packsPage() {
-  if (!state.pool) return [needPool()];
+  if (!state.pool) return [needPool('Add your card pool to rank prize packs', 'The ranking depends on which cards you already have.')];
   const keys = owned();
   const rows = sets.filter((s) => state.entered[s.code])
     .map((s) => ({ set: s, ...analyzeSet(s, keys) }))
@@ -225,7 +225,7 @@ function pullTile(p) {
 }
 
 function seededPage() {
-  if (!state.pool) return [needPool()];
+  if (!state.pool) return [needPool('Add your card pool to open a seeded booster', 'It only gives you cards you don’t have yet.')];
   const entered = seededSets('');
   if (!entered.length) {
     return [h('section', { class: 'drop' }, h('h1', {}, 'No sets to draw from yet'),

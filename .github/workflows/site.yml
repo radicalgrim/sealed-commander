@@ -29,6 +29,10 @@ jobs:
         continue-on-error: true
       - run: npm run edhrec
       - run: npm test
+      # Give each release its own file addresses, so browsers can't mix a new page with old saved code.
+      - run: |
+          sed -i -E "s#(\./[a-z]+\.js)'#\1?v=$GITHUB_SHA'#" site/js/*.js
+          sed -i -E "s#\"(style\.css|js/app\.js)\"#\"\1?v=$GITHUB_SHA\"#" site/index.html
       - uses: actions/upload-pages-artifact@v5
         with:
           path: site
