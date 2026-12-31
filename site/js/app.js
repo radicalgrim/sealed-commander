@@ -14,6 +14,7 @@ const BLANK = {
   imports: {}, // EDHREC counts by set code, until the shared data catches up
   poolSets: [], // codes of the sets found in the pool, which are legal by default
   legal: {}, // sets the user switched on or off by hand, by code: these win over poolSets
+  skipped: false, // whether setup went on without a pool
   confirmed: false, // whether setup is finished
   prizes: [], // seeded booster slots: the latest booster, plus every card still to buy
   seedFrom: '', // set code, or '' for random sets
@@ -83,6 +84,8 @@ const noPacksNote = () => {
   return missing.length > 0 && h('p', { class: 'note' }, `This site has no pack data yet for ${nameList(missing)}, so prize packs, seeded boosters and commanders leave ${missing.length === 1 ? 'it' : 'them'} out.`);
 };
 
+const noPoolNote = (effect) => !state.pool && h('p', { class: 'note' }, `You haven’t imported a card pool yet, so ${effect}. `, h('a', { href: '#options' }, 'Import your card pool'));
+
 /* ---------- prize packs ---------- */
 
 const SORTS = {
@@ -100,6 +103,7 @@ function packsPage() {
 
   const out = [];
   if (rows.length) {
+    out.push(noPoolNote('cards you already own are counted as new'));
     const [best, next] = rows;
     const close = next && next[state.sort] > best[state.sort] * 0.97;
     out.push(h('section', { class: 'pick' }, icon(best.set),
@@ -243,6 +247,7 @@ function seededPage() {
     h('section', { class: 'stack' },
       h('h1', {}, 'Seeded booster'),
       h('p', { class: 'muted' }, 'A prize in place of a pack: up to three cards you don’t have yet, to buy yourself.'),
+      noPoolNote('you could pull cards you already own'),
       h('div', { class: 'controls' },
         h('select', { id: 'seed-from', 'aria-label': 'Set to draw from', onchange: (e) => { state.seedFrom = e.target.value; render(); } },
           h('option', { value: '' }, 'Random sets'),
@@ -340,6 +345,7 @@ function commandersPage() {
 
   return [
     h('h1', {}, 'Commanders by popularity'),
+    noPoolNote('this page can’t tell which commanders you own'),
     h('div', { class: 'stack' },
       h('div', { class: 'controls' },
         segmented('Which commanders', [['owned', 'Ones I own'], ['all', 'All available']], f.view, (view) => set({ view })),
@@ -364,6 +370,7 @@ function commandersPage() {
           }, c))),
         f.colors.length > 0 && !f.mono && segmented('Color match', [['exact', 'Exactly these'], ['within', 'Within these']], f.colorMode, (colorMode) => set({ colorMode })),
         check('cmd-mono', 'Mono-color only', f.mono, (mono) => set({ mono })))),
+    f.view === 'all' && !from.length && h('p', { class: 'note' }, 'This list comes from the sets that are legal in your game, and there are none yet. ', h('a', { href: '#options' }, 'Choose legal sets')),
     noData.length > 0 && h('p', { class: 'note small' }, `No EDHREC data yet for ${nameList(noData)}. `, h('a', { href: '#options' }, 'Add it')),
     h('p', { class: 'muted num', id: 'cmd-count', role: 'status' }, `${list.length} commander${list.length === 1 ? '' : 's'}`),
     list.length > 0 && h('div', { class: 'table-wrap' }, h('table', { class: 'cmd num' },
@@ -416,6 +423,12 @@ function poolSection(heading = h('h2', {}, 'My card pool')) {
     noticesFor('pool'));
 }
 
+function setLegal(code, on) {
+  // With no pool, unticking only takes back a tick. It mustn't rule the set out of a pool imported later.
+  if (!on && !state.pool) delete state.legal[code]; else state.legal[code] = on;
+  render();
+}
+
 const BATCH = 25;
 const PRERELEASE_LEAD = 7 * 86_400_000;
 let setsShown = BATCH;
@@ -425,7 +438,9 @@ function legalSection(heading = h('h2', {}, 'Legal sets')) {
   const list = allSets.filter((s) => s.released <= latest || isLegal(s));
   const legal = list.filter(isLegal);
   return h('section', { class: 'stack' }, heading,
-    h('p', { class: 'muted' }, 'The sets you can use in your game of Sealed Commander. Sets in your card pool are ticked for you. Anything you change here stays that way when you import a new pool.'),
+    h('p', { class: 'muted' }, `The sets you can use in your game of Sealed Commander. ${state.pool
+      ? 'Sets in your card pool are ticked for you. Anything you change here stays that way when you import a new pool.'
+      : 'If you import a card pool later, its sets are added to the ones you tick here.'}`),
     h('p', { role: 'status' }, legal.length ? `${legal.length} legal: ${nameList(legal)}.` : 'No sets are legal yet. Tick the ones you’re playing with.'),
     h('table', { class: 'data num' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Set'), h('th', { class: 'opt' }, 'Released'), h('th', {}, 'EDHREC data'), h('th', {}, 'Legal'))),
@@ -433,7 +448,7 @@ function legalSection(heading = h('h2', {}, 'Legal sets')) {
         const im = have[s.code];
         return h('tr', {}, h('td', {}, h('img', { class: 'set-icon', src: s.icon, alt: '', loading: 'lazy' }), s.name), h('td', { class: 'opt muted' }, day(s.released)),
           h('td', {}, im ? [day(im.date), h('span', { class: 'tag' }, state.imports[s.code] ? 'This browser only' : 'Shared')] : h('span', { class: 'muted' }, 'None')),
-          h('td', {}, h('input', { type: 'checkbox', id: `legal-${s.code}`, 'aria-label': `${s.name} is legal`, checked: isLegal(s), onchange: (e) => { state.legal[s.code] = e.target.checked; render(); } })));
+          h('td', {}, h('input', { type: 'checkbox', id: `legal-${s.code}`, 'aria-label': `${s.name} is legal`, checked: isLegal(s), onchange: (e) => setLegal(s.code, e.target.checked) })));
       }))),
     h('div', { class: 'controls' },
       list.length > setsShown && h('button', { type: 'button', id: 'sets-more', onclick: () => { setsShown += BATCH; render(); } }, 'Show more'),
@@ -487,6 +502,7 @@ async function importPool([file, ...extra]) {
     if (isEdhrecCsv(text)) throw new Error('This is an EDHREC export, not a card pool. Add it under EDHREC data in Game options.');
     const { cards, count } = parsePool(text);
     if (!cards.length) throw new Error('No cards found. Use a Moxfield CSV or a list with lines like "1 Card Name".');
+    if (!state.pool) state.cmd.view = BLANK.cmd.view; // there are owned commanders to show now
     state.pool = { names: cards.map((c) => c.name), count, date: today() };
     state.poolSets = setsInPool(cards, sets, allSets);
     say(`Imported ${count.toLocaleString()} card${count === 1 ? '' : 's'}.`);
@@ -532,15 +548,16 @@ async function importEdhrec(files) {
 function homePage() {
   return [
     document.getElementById('home').content.cloneNode(true),
-    needsSetup() && h('p', {}, h('a', { class: 'button', href: '#commanders' }, state.pool ? 'Finish setting up' : 'Import your card pool')),
+    (needsSetup() || !state.pool) && h('p', {}, h('a', { class: 'button', href: needsSetup() ? '#commanders' : '#options' },
+      needsSetup() && (state.pool || state.skipped) ? 'Finish setting up' : 'Import your card pool')),
   ];
 }
 
 /* ---------- setup ---------- */
 
-// Shown in place of every page but home until there's a pool and its legal sets are confirmed.
-let replacing = false; // back on step 1 to swap the file
-const needsSetup = () => !state.pool || !state.confirmed;
+// Shown in place of every page but home until legal sets are confirmed. The pool can be skipped and imported later.
+let replacing = false; // back on step 1 to choose a file
+const needsSetup = () => !state.confirmed;
 
 function goToStep() {
   render();
@@ -548,12 +565,24 @@ function goToStep() {
   scrollTo(0, 0);
 }
 
+function skipPool() {
+  state.skipped = true;
+  state.cmd.view = 'all'; // there are no owned commanders to show
+  replacing = false;
+  notices = [];
+  goToStep();
+}
+
 function setupPage() {
   const heading = (step, text) => h('div', {}, h('p', { class: 'muted' }, `Step ${step} of 2`), h('h1', {}, text));
-  if (!state.pool || replacing) {
+  if (replacing || !(state.pool || state.skipped)) {
     return [
       poolSection(heading(1, 'Import your card pool')),
-      replacing && h('p', {}, h('button', { type: 'button', onclick: () => { replacing = false; notices = []; goToStep(); } }, 'Keep the pool I imported')),
+      state.pool
+        ? h('p', {}, h('button', { type: 'button', onclick: () => { replacing = false; notices = []; goToStep(); } }, 'Keep the pool I imported'))
+        : h('div', { class: 'controls' },
+          h('button', { type: 'button', id: 'setup-skip', onclick: skipPool }, 'Skip for now'),
+          h('span', { class: 'muted small' }, 'You can import your pool later in Game options.')),
     ];
   }
   return [
@@ -561,7 +590,7 @@ function setupPage() {
     legalSection(heading(2, 'Confirm your legal sets')),
     h('div', { class: 'controls' },
       h('button', { type: 'button', id: 'setup-confirm', class: 'primary', onclick: () => { state.confirmed = true; notices = []; goToStep(); } }, 'Confirm legal sets'),
-      h('button', { type: 'button', id: 'setup-back', onclick: () => { replacing = true; notices = []; goToStep(); } }, 'Import a different file'),
+      h('button', { type: 'button', id: 'setup-back', onclick: () => { replacing = true; notices = []; goToStep(); } }, state.pool ? 'Import a different file' : 'Import a card pool'),
       h('span', { class: 'muted small' }, 'You can change these later in Game options.')),
   ];
 }
